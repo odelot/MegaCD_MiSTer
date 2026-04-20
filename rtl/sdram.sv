@@ -60,7 +60,13 @@ module sdram
 	input             wrh2,
 	input      [15:0] din2,
 	output     [15:0] dout2,
-	output            busy2
+	output            busy2,
+
+	// RetroAchievements read-only channel (lowest priority)
+	input      [24:1] addr3,
+	input             rd3,
+	output     [15:0] dout3,
+	output            busy3
 );
 
 assign SDRAM_nCS = 0;
@@ -89,23 +95,25 @@ reg        we;
 reg  [1:0] ba = 0;
 reg  [1:0] dqm;
 reg        active = 0;
-reg  [2:0] ram_req = 0;
+reg  [3:0] ram_req = 0;
 
 wire [2:0] wr = {wrl2|wrh2,wrl1|wrh1,wrl0|wrh0};
-wire [2:0] rd = {rd2,rd1,rd0};
+wire [3:0] rd = {rd3,rd2,rd1,rd0};
 
 reg [15:0] dout;
 
 assign dout0 = dout;
 assign dout1 = dout;
 assign dout2 = dout;
+assign dout3 = dout;
 
 localparam [9:0] RFS_CNT = 766;
 
 // access manager
 always @(posedge clk) begin
 	reg [9:0] rfs_timer = 0;
-	reg [2:0] old_rd, old_wr;
+	reg [3:0] old_rd;
+        reg [2:0] old_wr;
 
 	old_rd <= old_rd & rd;
 	old_wr <= old_wr & wr;
@@ -153,6 +161,16 @@ always @(posedge clk) begin
 			state <= STATE_START;
 			ram_req[2] <= 1;
 		end
+		else if (~old_rd[3] && rd[3]) begin
+			old_rd[3] <= rd[3];
+			{ba, a} <= addr3;
+			data <= 16'd0;
+			we <= 0;
+			dqm <= 2'b00;
+			active <= 1;
+			state <= STATE_START;
+			ram_req[3] <= 1;
+		end
 	end
 
 	if(state == STATE_READY && ram_req) begin
@@ -170,6 +188,7 @@ end
 assign busy0 = ram_req[0];
 assign busy1 = ram_req[1];
 assign busy2 = ram_req[2];
+assign busy3 = ram_req[3];
 
 
 localparam MODE_NORMAL = 2'b00;
