@@ -3,6 +3,8 @@ set_global_assignment -name QIP_FILE rtl/GEN/GEN.qip
 set_global_assignment -name QIP_FILE rtl/MCD/MCD.qip
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/sdram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/ddram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ra_ram_mirror_mcd.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ddram_ra_mcd.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/cache_2way.sv
 set_global_assignment -name VHDL_FILE rtl/bram.vhd
 set_global_assignment -name VHDL_FILE rtl/mlab.vhd

@@ -329,8 +329,8 @@ localparam CONF_STR = {
 	"h7O67,Region,Auto(US),JP,US,EU;",
 	"h8O67,Region,Auto(EU),JP,US,EU;",
 	"-;",
-	"C,Cheats;",
-	"H5OO,Cheats Enabled,Yes,No;",
+	"HAC,Cheats;",
+	"H5HAOO,Cheats Enabled,Yes,No;",
 	"-;",
 	"O3,Backup RAM,Internal,Internal+Cart;",
 	"D0RG,Reload Backup RAM;",
@@ -393,7 +393,7 @@ localparam CONF_STR = {
 	"V,v",`BUILD_DATE
 };
 
-wire [15:0] status_menumask = {en216p,region,!region,~gg_available,!gun_mode,1'b1,~dbg_menu,1'b0,~bk_ena};
+wire [15:0] status_menumask = {hardcore,en216p,region,!region,~gg_available,!gun_mode,1'b1,~dbg_menu,1'b0,~bk_ena};
 wire [63:0] status;
 wire  [1:0] buttons;
 wire [11:0] joystick_0,joystick_1,joystick_2,joystick_3,joystick_4;
@@ -426,6 +426,7 @@ wire [21:0] gamma_bus;
 wire [1:0] gun_mode = status[41:40];
 wire       gun_btn_mode = status[42];
 wire       gun_type = ~status[45];
+wire       hardcore = status[55];
 
 assign sd_buff_din[0] = sd_lba[0][10:4] ? tmpram_sd_buff_data : bram_sd_buff_data;
 
@@ -691,7 +692,7 @@ gen gen
 	.TRANSP_DETECT(TRANSP_DETECT),
 
 	.GG_RESET(code_download && ioctl_wr && !ioctl_addr),
-	.GG_EN(status[24]),
+	.GG_EN(status[24] | hardcore),
 	.GG_CODE({~gg_code[95] & gg_code[128], gg_code[127:0]}),
 	.GG_AVAILABLE(gg_available1)
 );
@@ -802,7 +803,7 @@ MCD MCD
 	.LED_GREEN(MCD_LED_GREEN),
 
 	.GG_RESET(code_download && ioctl_wr && !ioctl_addr),
-	.GG_EN(status[24]),
+	.GG_EN(status[24] | hardcore),
 	.GG_CODE({gg_code[95] & gg_code[128], gg_code[127:0]}),
 	.GG_AVAILABLE(gg_available2)
 );
@@ -914,23 +915,9 @@ wire use_sdr = 1;
 assign MCD_PRG_BUSY = use_sdr ? sdr_busy : ddr_busy;
 assign MCD_PRG_DI   = use_sdr ? sdr_do   : ddr_do;
 
-wire ddr_busy;
-wire [15:0] ddr_do;
-assign DDRAM_CLK = clk_ram & ~use_sdr;
-ddram ddram
-(
-	.*,
-
-	.cache_rst(reset),
-
-	.mem_addr(MCD_PRG_ADDR),
-	.mem_dout(ddr_do),
-	.mem_din(MCD_PRG_DO),
-	.mem_rd(~use_sdr & ~MCD_PRG_OE_N),
-	.mem_wrl(~use_sdr & ~MCD_PRG_WRL_N),
-	.mem_wrh(~use_sdr & ~MCD_PRG_WRH_N),
-	.mem_busy(ddr_busy)
-);
+wire ddr_busy = 1'b1;
+wire [15:0] ddr_do = 16'd0;
+assign DDRAM_CLK = clk_sys; // clk_sys for DDRAM (matches bridge clock)
 
 
 //MCD PRGRAM, GEN ROM/RAM/CART RAM
@@ -971,7 +958,83 @@ sdram sdram
 	.rd2(~rom_download & tmpram_req & ~bk_loading),
 	.wrl2(rom_download ? ioctl_wait : (tmpram_req & bk_loading)),
 	.wrh2(rom_download ? ioctl_wait : (tmpram_req & bk_loading)),
-	.busy2(tmpram_busy)
+	.busy2(tmpram_busy),
+
+	//RetroAchievements: read-only channel 3
+	.addr3(ra_sdram_addr),
+	.rd3(ra_sdram_rd),
+	.dout3(ra_sdram_dout),
+	.busy3(ra_sdram_busy)
+);
+
+// --- RetroAchievements RAM Mirror ---
+wire [24:1] ra_sdram_addr;
+wire        ra_sdram_rd;
+wire [15:0] ra_sdram_dout;
+wire        ra_sdram_busy;
+
+wire [28:0] ra_ddram_wr_addr;
+wire [63:0] ra_ddram_wr_din;
+wire  [7:0] ra_ddram_wr_be;
+wire        ra_ddram_wr_req;
+wire        ra_ddram_wr_ack;
+wire [28:0] ra_ddram_rd_addr;
+wire        ra_ddram_rd_req;
+wire        ra_ddram_rd_ack;
+wire [63:0] ra_ddram_rd_dout;
+wire        ra_active;
+wire [31:0] ra_dbg_frame;
+
+ra_ram_mirror_mcd ra_mirror
+(
+.clk(clk_ram),
+.reset(reset),
+.vblank(vblank),
+
+.sdram_addr(ra_sdram_addr),
+.sdram_rd(ra_sdram_rd),
+.sdram_dout(ra_sdram_dout),
+.sdram_busy(ra_sdram_busy),
+
+.mcd_bank23(MCD_BANK23),
+
+.ddram_wr_addr(ra_ddram_wr_addr),
+.ddram_wr_din(ra_ddram_wr_din),
+.ddram_wr_be(ra_ddram_wr_be),
+.ddram_wr_req(ra_ddram_wr_req),
+.ddram_wr_ack(ra_ddram_wr_ack),
+.ddram_rd_addr(ra_ddram_rd_addr),
+.ddram_rd_req(ra_ddram_rd_req),
+.ddram_rd_ack(ra_ddram_rd_ack),
+.ddram_rd_dout(ra_ddram_rd_dout),
+
+.active(ra_active),
+.dbg_frame_counter(ra_dbg_frame)
+);
+
+ddram_ra_mcd ddram_ra
+(
+.clk(clk_sys),
+
+.PHY_BUSY(DDRAM_BUSY),
+.PHY_BURSTCNT(DDRAM_BURSTCNT),
+.PHY_ADDR(DDRAM_ADDR),
+.PHY_DOUT(DDRAM_DOUT),
+.PHY_DOUT_READY(DDRAM_DOUT_READY),
+.PHY_RD(DDRAM_RD),
+.PHY_DIN(DDRAM_DIN),
+.PHY_BE(DDRAM_BE),
+.PHY_WE(DDRAM_WE),
+
+.ra_wr_addr(ra_ddram_wr_addr),
+.ra_wr_din(ra_ddram_wr_din),
+.ra_wr_be(ra_ddram_wr_be),
+.ra_wr_req(ra_ddram_wr_req),
+.ra_wr_ack(ra_ddram_wr_ack),
+.ra_rd_addr(ra_ddram_rd_addr),
+.ra_rd_req(ra_ddram_rd_req),
+.ra_rd_ack(ra_ddram_rd_ack),
+.ra_rd_dout(ra_ddram_rd_dout)
 );
 
 
