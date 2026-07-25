@@ -50,6 +50,20 @@ Unlike cores where Work RAM lives in dedicated BRAM, MegaCD already keeps both 6
 **DDRAM handling:**
 The generic `ddram` cache module that ships with the core turned out to be dead code in this configuration — `use_sdr` is hardcoded to `1`, so the module's physical DDRAM connection was never actually used. This fork removes that instantiation and hands the DDRAM PHY interface entirely to a new dedicated bridge (`ddram_ra_mcd.sv`), which simply translates the RA mirror's toggle req/ack signals to the DDRAM Avalon bus. No arbitration logic is required since RA is the only consumer.
 
+**CD / disc hashing:**
+Mega CD games are disc images rather than ROM files. The Main_MiSTer binary hashes them with `rc_hash_generate_from_file()` from the rcheevos library, which handles `.cue+.bin` and `.chd` formats transparently — no special-casing was needed on the FPGA side for game identification.
+
+**Key differences from MegaDrive:**
+
+| Aspect | MegaDrive | Mega CD |
+|--------|-----------|---------|
+| Console ID | 1 | 9 (`RC_CONSOLE_SEGA_CD`) |
+| RAM exposed | 64 KB | 576 KB (64 KB Work RAM + 512 KB PRG RAM) |
+| RAM source | BRAM (on-chip) | SDRAM |
+| Game format | ROM cartridge | Disc image (CUE+BIN / CHD) |
+| DDRAM usage | Arbitrated (shared with audio DSP) | Dedicated (RA is the sole consumer) |
+| Address quirk | FC1004 bit-13 inversion | Standard SDRAM addressing with bank switching |
+
 **Data flow:**
 ```
 68K CPU / VDP DMA
