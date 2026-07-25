@@ -329,8 +329,8 @@ localparam CONF_STR = {
 	"h7O67,Region,Auto(US),JP,US,EU;",
 	"h8O67,Region,Auto(EU),JP,US,EU;",
 	"-;",
-	"C,Cheats;",
-	"H5OO,Cheats Enabled,Yes,No;",
+	"HAC,Cheats;",
+	"H5HAOO,Cheats Enabled,Yes,No;",
 	"-;",
 	"O3,Backup RAM,Internal,Internal+Cart;",
 	"D0RG,Reload Backup RAM;",
@@ -393,7 +393,7 @@ localparam CONF_STR = {
 	"V,v",`BUILD_DATE
 };
 
-wire [15:0] status_menumask = {en216p,region,!region,~gg_available,!gun_mode,1'b1,~dbg_menu,1'b0,~bk_ena};
+wire [15:0] status_menumask = {hardcore,en216p,region,!region,~gg_available,!gun_mode,1'b1,~dbg_menu,1'b0,~bk_ena};
 wire [63:0] status;
 wire  [1:0] buttons;
 wire [11:0] joystick_0,joystick_1,joystick_2,joystick_3,joystick_4;
@@ -426,6 +426,7 @@ wire [21:0] gamma_bus;
 wire [1:0] gun_mode = status[41:40];
 wire       gun_btn_mode = status[42];
 wire       gun_type = ~status[45];
+wire       hardcore = status[55];
 
 assign sd_buff_din[0] = sd_lba[0][10:4] ? tmpram_sd_buff_data : bram_sd_buff_data;
 
@@ -691,7 +692,7 @@ gen gen
 	.TRANSP_DETECT(TRANSP_DETECT),
 
 	.GG_RESET(code_download && ioctl_wr && !ioctl_addr),
-	.GG_EN(status[24]),
+	.GG_EN(status[24] | hardcore),
 	.GG_CODE({~gg_code[95] & gg_code[128], gg_code[127:0]}),
 	.GG_AVAILABLE(gg_available1)
 );
@@ -802,7 +803,7 @@ MCD MCD
 	.LED_GREEN(MCD_LED_GREEN),
 
 	.GG_RESET(code_download && ioctl_wr && !ioctl_addr),
-	.GG_EN(status[24]),
+	.GG_EN(status[24] | hardcore),
 	.GG_CODE({gg_code[95] & gg_code[128], gg_code[127:0]}),
 	.GG_AVAILABLE(gg_available2)
 );

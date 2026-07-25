@@ -1,126 +1,94 @@
+
 # MegaCD_MiSTer — RetroAchievements Fork
 
-This is a fork of the official [Mega CD / Sega CD core for MiSTer](https://github.com/MiSTer-devel/MegaCD_MiSTer) with modifications to support **RetroAchievements** on MiSTer FPGA.
+This is a fork of the [MiSTer-devel MegaCD core](https://github.com/MiSTer-devel/MegaCD_MiSTer) with modifications to support **RetroAchievements** on MiSTer FPGA.
 
-> **Status:** Experimental / Proof of Concept — works together with the [modified Main_MiSTer binary](https://github.com/odelot/Main_MiSTer).
+> **Status:** Experimental / Proof of Concept
+>
+> This core must be used together with the [modified Main_MiSTer binary](https://github.com/odelot/Main_MiSTer).
+
+## How to Test
+
+Pre-built `.rbf` files are available on the [Releases](https://github.com/odelot/MegaCD_MiSTer/releases) page — no need to compile the core yourself.
+
+1. Download the latest `MegaCD_*.rbf` from this repo's [Releases](https://github.com/odelot/MegaCD_MiSTer/releases).
+2. Copy it to `/media/fat/_Console/` on your MiSTer SD card, replacing the original MegaCD core.
+3. You also need the **modified Main_MiSTer binary** — download it from [odelot/Main_MiSTer Releases](https://github.com/odelot/Main_MiSTer/releases) and follow its README to set up `retroachievements.cfg`.
+4. Set up your MegaCD BIOS and games as described in the [Original Core Features](#original-core-features) section below.
+5. Reboot, load the MegaCD core, and open a game that has achievements on [retroachievements.org](https://retroachievements.org/).
 
 ## What's Different from the Original
 
-The upstream MegaCD core is an FPGA Sega CD / Mega CD implementation. This fork adds two new modules and minor wiring changes so the ARM side (Main_MiSTer) can read emulated Mega CD RAM for achievement evaluation. **No emulation logic was changed** — the core plays games identically to the original.
+The [upstream MegaCD core](https://github.com/MiSTer-devel/MegaCD_MiSTer) is an FPGA implementation of the Sega CD / Mega-CD system. This fork adds a **RAM mirroring layer** that exposes the 68K Work RAM and MCD PRG RAM to the ARM CPU for RetroAchievements evaluation, without changing any existing core behaviour.
 
-### Added Files
+### Files Added
 
 | File | Purpose |
-|------|--------|
-| `rtl/ra_ram_mirror_mcd.sv` | Reads requested 68K Work RAM and MCD Program RAM addresses from SDRAM and writes cached values to DDRAM for the ARM CPU |
-| `rtl/ddram_ra_mcd.sv` | Simple DDRAM pass-through bridge for the RA module (no arbitration needed — RA is the sole DDRAM consumer) |
+|------|---------|
+| `rtl/ra_ram_mirror_mcd.sv` | Reads 68K Work RAM and MCD PRG RAM from SDRAM on every VBlank and writes requested values to DDRAM using the Selective Address (Option C) protocol, plus a realtime-query mailbox for on-demand single-address reads |
+| `rtl/ddram_ra_mcd.sv` | Dedicated DDRAM bridge — translates the RA mirror's toggle req/ack protocol directly to the physical DDRAM bus. No arbitration is needed since DDRAM has no other consumer in this core |
 
-### Modified Files
+### Files Modified
 
 | File | Change |
 |------|--------|
-| `MegaCD.sv` | Instantiates both new modules, wires SDRAM read channel and DDRAM read/write channels for RA |
-| `files.qip` | Adds both new `.sv` files to the Quartus project |
+| `MegaCD.sv` | Adds `hardcore` status bit (forces cheats off when hardcore mode is on), instantiates the RA mirror and DDRAM bridge, wires RA as a new read-only channel on the SDRAM arbiter, and removes the previously-instantiated generic `ddram` cache module — dead code in this core since `use_sdr` is hardcoded to 1 |
+| `rtl/sdram.sv` | Adds a 4th, lowest-priority, read-only arbiter channel (`addr3`/`rd3`/`dout3`/`busy3`) dedicated to RA reads, so it can inspect Work RAM / PRG RAM without contending with the existing CPU/DMA channels |
+| `files.qip` | Adds the two new `.sv` files to the Quartus project |
 
 ### How the RAM Mirror Works
 
-The Mega CD has significantly more RAM than the base Genesis — 64 KB of 68K Work RAM plus 512 KB of MCD Program RAM. The core uses the **selective address protocol (Option C)**, the same approach used for Genesis, SNES, PSX, and other cores:
+The MegaCD RA integration uses the **Selective Address (smart-cache)** protocol, plus a realtime-query mailbox for cheap on-demand single-address polling (gated behind an ARM-armed flag read once per VBlank, so the FPGA doesn't poll DDRAM when RA isn't active).
 
-1. The **ARM binary** writes a list of RAM addresses it needs to evaluate to DDRAM offset `0x40000` (up to 4096 addresses per frame).
-2. On each **VBlank**, the FPGA module reads those addresses from SDRAM (not BRAM, unlike MegaDrive) and accumulates the byte values.
-3. The values are written in 8-byte chunks to DDRAM offset `0x48000`, and a response counter is updated so the ARM knows the data is ready.
-4. The ARM binary reads the values and feeds them to the rcheevos achievement engine.
+**Memory exposed:**
+- **68K Work RAM** (`$00000–$0FFFF`) — 64 KB
+- **MCD PRG RAM** (`$10000–$8FFFF`) — 512 KB, bank-switchable
 
-**Memory regions exposed:**
+**RAM architecture:**
+Unlike cores where Work RAM lives in dedicated BRAM, MegaCD already keeps both 68K Work RAM and MCD PRG RAM in the shared SDRAM (Work RAM in bank 1, PRG RAM in bank 0). Rather than adding new BRAM, the mirror adds a 4th read-only channel to the existing 3-port SDRAM arbiter (`rtl/sdram.sv`), at the lowest priority so it never delays the CPU/VDP channels already using ports 0–2. Address translation is computed per request: Work RAM addresses map straight to SDRAM bank 1, while PRG RAM addresses are translated with a bank prefix that depends on the `mcd_bank23` status bit (selecting between banks 0/1 and 2/3).
 
-| Region | Address Range | Size | Source | Description |
-|--------|-------------|------|--------|-------------|
-| 68K Work RAM | $00000–$0FFFF | 64 KB | SDRAM bank 1 | CPU variables, stack, heap |
-| MCD Program RAM | $10000–$8FFFF | 512 KB | SDRAM banks 0/1 | Sub-CPU program area (bank-switched) |
+**DDRAM handling:**
+The generic `ddram` cache module that ships with the core turned out to be dead code in this configuration — `use_sdr` is hardcoded to `1`, so the module's physical DDRAM connection was never actually used. This fork removes that instantiation and hands the DDRAM PHY interface entirely to a new dedicated bridge (`ddram_ra_mcd.sv`), which simply translates the RA mirror's toggle req/ack signals to the DDRAM Avalon bus. No arbitration logic is required since RA is the only consumer.
 
-**Total exposed: 576 KB**
+**CD / disc hashing:**
+Mega CD games are disc images rather than ROM files. The Main_MiSTer binary hashes them with `rc_hash_generate_from_file()` from the rcheevos library, which handles `.cue+.bin` and `.chd` formats transparently — no special-casing was needed on the FPGA side for game identification.
 
-### Key Differences from MegaDrive
+**Key differences from MegaDrive:**
 
 | Aspect | MegaDrive | Mega CD |
-|--------|-----------|--------|
-| Console ID | 1 | 9 (RC_CONSOLE_SEGA_CD) |
-| RAM size | 64 KB | 576 KB |
+|--------|-----------|---------|
+| Console ID | 1 | 9 (`RC_CONSOLE_SEGA_CD`) |
+| RAM exposed | 64 KB | 576 KB (64 KB Work RAM + 512 KB PRG RAM) |
 | RAM source | BRAM (on-chip) | SDRAM |
 | Game format | ROM cartridge | Disc image (CUE+BIN / CHD) |
-| DDRAM arbiter | Full arbiter (audio DSP competing) | Simple pass-through (RA is sole user) |
+| DDRAM usage | Arbitrated (shared with audio DSP) | Dedicated (RA is the sole consumer) |
 | Address quirk | FC1004 bit-13 inversion | Standard SDRAM addressing with bank switching |
 
-### DDRAM Layout
-
+**Data flow:**
 ```
-0x00000   Header:   magic ("RACH") + flags + frame counter
-0x40000   AddrReq:  ARM → FPGA address request list (count + request_id + addresses)
-0x48000   ValResp:  FPGA → ARM value response cache (response_id + response_frame + values)
-```
-
-All data flows through shared DDRAM at ARM physical address **0x3D000000**.
-
-### CD / Disc Hashing
-
-Mega CD games are disc images. The Main_MiSTer binary uses `rc_hash_generate_from_file()` from the rcheevos library, which handles `.cue+.bin` and `.chd` formats transparently.
-
-### Architecture Diagram
-
-```
-┌───────────────────────────────────────┐
-│       Mega CD FPGA Core               │
-│                                       │
-│  68K Work RAM (64KB)  in SDRAM        │
-│  MCD PRG RAM (512KB)  in SDRAM        │
-└─────────────┬─────────────────────────┘
-              │  VBlank
-              ▼
-┌───────────────────────────────────────┐
-│     ra_ram_mirror_mcd.sv              │
-│  Reads requested addrs from SDRAM     │
-│  Bank-switched PRG RAM access         │
-│  Writes header + values to DDRAM      │
-│                                       │
-│     ddram_ra_mcd.sv                   │
-│  Pass-through bridge (no arbitration) │
-└─────────────┬─────────────────────────┘
-              │  DDRAM @ 0x3D000000
-              ▼
-┌───────────────────────────────────────┐
-│     Main_MiSTer (ARM binary)          │
-│  mmap /dev/mem → reads mirror         │
-│  Writes address list → reads values   │
-│  rcheevos hashes disc + evaluates     │
-└───────────────────────────────────────┘
+68K CPU / VDP DMA
+      ↓ writes
+SDRAM (Work RAM bank 1 + PRG RAM bank 0)   ARM (Main_MiSTer)
+      ↓ 4th read-only channel                    ↓
+RA Mirror State Machine                    writes address list
+      ↓                                     to DDRAM 0x3D040000
+DDRAM Bridge (no arbitration)                    ↓
+      ↓                                    reads values from
+Physical DDRAM                             DDRAM 0x3D048000
+(ARM phys 0x3D000000)                            ↓
+                                           rcheevos evaluates
+                                          achievement conditions
 ```
 
-## How to Try It
+## Original Core Features
 
-1. Download the latest Mega CD core binary (`MegaCD_*.rbf`) from the [Releases](https://github.com/odelot/MegaCD_MiSTer/releases) page.
-2. Copy the `.rbf` file to `/media/fat/_Console/` on your MiSTer SD card (replacing or alongside the stock MegaCD core).
-3. You will also need the **modified Main_MiSTer binary** from [odelot/Main_MiSTer](https://github.com/odelot/Main_MiSTer) — follow the setup instructions there to configure your RetroAchievements credentials.
-4. Reboot your MiSTer, load the Mega CD core, and open a game that has achievements on [retroachievements.org](https://retroachievements.org/).
-
-## Building from Source
-
-Open the project in Quartus Prime (use the same version as the upstream MiSTer MegaCD core) and compile. Both `ra_ram_mirror_mcd.sv` and `ddram_ra_mcd.sv` are already included in `files.qip`.
-
-## Links
-
-- Original MegaCD core: [MiSTer-devel/MegaCD_MiSTer](https://github.com/MiSTer-devel/MegaCD_MiSTer)
-- Modified Main binary (required): [odelot/Main_MiSTer](https://github.com/odelot/Main_MiSTer)
-- RetroAchievements: [retroachievements.org](https://retroachievements.org/)
+Below is the original README content from the upstream MegaCD core.
 
 ---
 
-# Original Mega CD Core Documentation
+# [Sega MegaCD](https://en.wikipedia.org/wiki/Sega_CD) for [MiSTer Platform](https://github.com/MiSTer-devel/Main_MiSTer/wiki)
 
-*Everything below is from the upstream [MegaCD_MiSTer](https://github.com/MiSTer-devel/MegaCD_MiSTer) README and applies unchanged to this fork.*
-
-## [Sega MegaCD](https://en.wikipedia.org/wiki/Sega_CD) for [MiSTer Platform](https://github.com/MiSTer-devel/Main_MiSTer/wiki)
-
-## Installation
+# Installation
 Place BIOS to MegaCD folder with name boot.rom
 
 # Features
