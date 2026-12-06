@@ -7,7 +7,8 @@
 // MegaCD memory map for rcheevos:
 //   0x00000-0x0FFFF : 68K Work RAM (64KB, in SDRAM bank 1)
 //   0x10000-0x8FFFF : MCD PRG RAM  (512KB, in SDRAM bank 0)
-//   0x90000+        : returns 0
+//   0x90000-0xAFFFF : CD Word RAM   (128KB, BRAM port B in MCD.vhd)
+//   0xB0000+        : returns 0
 //
 // DDRAM Layout (at DDRAM_BASE, ARM phys 0x3D000000):
 //   [0x00000] Header:   magic(32) + 0(8) + flags(8) + 0(16)
@@ -33,7 +34,12 @@ input      [15:0] sdram_dout,    // read data (valid when busy falls)
 input             sdram_busy,    // channel busy
 
 // MCD PRG RAM bank select (from status register)
-input             mcd_bank23,    // 1 = banks 2&3, 0 = banks 0&1
+input             mcd_bank23,
+
+// CD Word RAM read port (both banks, same word index)
+output reg [15:0] wordram_addr,
+input      [15:0] wordram0_dout,
+input      [15:0] wordram1_dout,    // 1 = banks 2&3, 0 = banks 0&1
 
 // DDRAM write interface (toggle req/ack)
 output reg [28:0] ddram_wr_addr,
@@ -60,6 +66,22 @@ localparam [28:0] ADDRLIST_BASE = DDRAM_BASE + 29'h8000;  // byte offset 0x40000
 localparam [28:0] VALCACHE_BASE = DDRAM_BASE + 29'h9000;  // byte offset 0x48000 / 8
 localparam [31:0] WRAM_LIMIT    = 32'h10000;              // 64KB boundary (68K Work RAM)
 localparam [31:0] PRG_LIMIT     = 32'h90000;              // end of PRG RAM region
+localparam [31:0] WORDRAM_LIMIT = 32'hB0000;              // end of Word RAM region
+
+// Version published in the DDRAM header (major<<8 | minor). Informational; the
+// ARM logs it so a report always names the bitstream that produced it.
+localparam [15:0] CORE_VERSION  = 16'h0102;   // 1.2 — CD Word RAM mapped
+
+// Genesis Plus GX backs the rcheevos "CD WORD RAM" region with word_ram_2M,
+// which it hands to the 68K memory map directly -- so it is byte-swapped on a
+// little-endian host exactly like work_ram, and the addr[0] convention below
+// matches what the SDRAM path already does.
+//
+// In 2M mode the 256KB Word RAM interleaves consecutive words between the two
+// 128KB banks; word_ram_switch() in scd.c spells it out as
+// "*ptr2++ = *ptr1++; *ptr3++ = *ptr1++;". rcheevos only maps the first 128KB,
+// so bank = offset[1], index within the bank = offset >> 2.
+wire [16:0] wordram_off = cur_addr - PRG_LIMIT;
 localparam [12:0] MAX_ADDRS     = 13'd4096;
 
 // Realtime query mailbox (see ra_ramread.h)
@@ -126,6 +148,8 @@ localparam S_QRY_RD_REQ   = 5'd20;
 localparam S_QRY_SETUP    = 5'd21;
 localparam S_QRY_WR_RESP  = 5'd22;
 localparam S_QRY_WR_CTRL  = 5'd23;
+localparam S_WORDRAM_W1   = 5'd24;  // BRAM address register latches
+localparam S_WORDRAM_W2   = 5'd25;  // q_b valid, pick bank + byte
 
 reg [4:0]  state;
 reg [4:0]  return_state;
@@ -212,7 +236,7 @@ dbg_dispatch_cnt <= 8'd0;
 dbg_first_captured <= 1'b0;
 // Write header with busy=1
 ddram_wr_addr <= DDRAM_BASE;
-ddram_wr_din  <= {16'h0100, 8'h01, 8'd0, 32'h52414348};
+ddram_wr_din  <= {CORE_VERSION, 8'h01, 8'd0, 32'h52414348};
 ddram_wr_be   <= 8'hFF;
 ddram_wr_req  <= ~ddram_wr_req;
 return_state  <= S_READ_HDR;
@@ -291,11 +315,29 @@ dbg_dispatch_cnt <= dbg_dispatch_cnt + 8'd1;
 if (cur_addr < PRG_LIMIT) begin
 dbg_ok_cnt <= dbg_ok_cnt + 16'd1;
 state      <= S_SDRAM_REQ;
+end else if (cur_addr < WORDRAM_LIMIT) begin
+dbg_ok_cnt   <= dbg_ok_cnt + 16'd1;
+wordram_addr <= {1'b0, wordram_off[16:2]};
+state        <= S_WORDRAM_W1;
 end else begin
 fetch_byte <= 8'd0;
 dbg_oob_cnt <= dbg_oob_cnt + 16'd1;
 state       <= S_STORE_VAL;
 end
+end
+
+// Word RAM: altsyncram registers the port B address on the mirror's clock,
+// output is unregistered -- same two-cycle shape as every other BRAM tap.
+S_WORDRAM_W1: begin
+state <= S_WORDRAM_W2;
+end
+
+S_WORDRAM_W2: begin
+if (wordram_off[1])
+fetch_byte <= wordram_off[0] ? wordram1_dout[15:8] : wordram1_dout[7:0];
+else
+fetch_byte <= wordram_off[0] ? wordram0_dout[15:8] : wordram0_dout[7:0];
+state <= S_STORE_VAL;
 end
 
 S_SDRAM_REQ: begin
@@ -399,7 +441,7 @@ end
 
 S_WR_HDR0: begin
 ddram_wr_addr <= DDRAM_BASE;
-ddram_wr_din  <= {16'h0100, 8'h00, 8'd0, 32'h52414348};
+ddram_wr_din  <= {CORE_VERSION, 8'h00, 8'd0, 32'h52414348};
 ddram_wr_be   <= 8'hFF;
 ddram_wr_req  <= ~ddram_wr_req;
 return_state  <= S_WR_HDR1;
@@ -477,7 +519,7 @@ ddram_wr_din  <= {32'd0, qry_value};
 ddram_wr_be   <= 8'hFF;
 ddram_wr_req  <= ~ddram_wr_req;
 qry_idx       <= qry_idx + 4'd1;
-if (qry_idx + 4'd1 >= qry_num[3:0])
+if ({4'd0, qry_idx} + 8'd1 >= qry_num)
 return_state <= S_QRY_WR_CTRL;
 else
 return_state <= S_QRY_RD_REQ;

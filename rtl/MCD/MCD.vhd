@@ -68,7 +68,16 @@ entity MCD is
 		GG_CODE        : in std_logic_vector(128 downto 0);
 		GG_AVAILABLE   : out std_logic;
 		
-		DBG_S68K_A		: out std_logic_vector(23 downto 0)
+		DBG_S68K_A		: out std_logic_vector(23 downto 0);
+
+		-- RetroAchievements Word RAM read port (port B of both banks, read-only).
+		-- Runs on the mirror's own clock; both banks are read at the same word
+		-- index and the mirror picks one, since 2M-mode Word RAM interleaves
+		-- consecutive words between bank 0 and bank 1.
+		RA_CLK			: in  std_logic;
+		RA_WORDRAM_A	: in  std_logic_vector(15 downto 0);
+		RA_WORDRAM0_Q	: out std_logic_vector(15 downto 0);
+		RA_WORDRAM1_Q	: out std_logic_vector(15 downto 0)
 	);
 end MCD;
 
@@ -312,24 +321,30 @@ begin
 	BRAM_WE <= not (CLWE_N or BRAM_N);
 	
 	
-	WORDRAM0 : entity work.spram
-	generic map(16,16)
+	WORDRAM0 : entity work.dpram_difclk
+	generic map(16,16,16,16)
 	port map(
-		clock		=> CLK,
-		address	=> WORDRAM0_A,
-		data		=> WORDRAM0_DO,
-		wren		=> WORDRAM0_WR,
-		q			=> WORDRAM0_DI
+		clock0	=> CLK,
+		clock1	=> RA_CLK,
+		address_a	=> WORDRAM0_A,
+		data_a		=> WORDRAM0_DO,
+		wren_a		=> WORDRAM0_WR,
+		q_a			=> WORDRAM0_DI,
+		address_b	=> RA_WORDRAM_A,
+		q_b			=> RA_WORDRAM0_Q
 	);
 
-	WORDRAM1 : entity work.spram
-	generic map(16,16)
+	WORDRAM1 : entity work.dpram_difclk
+	generic map(16,16,16,16)
 	port map(
-		clock		=> CLK,
-		address	=> WORDRAM1_A,
-		data		=> WORDRAM1_DO,
-		wren		=> WORDRAM1_WR,
-		q			=> WORDRAM1_DI
+		clock0	=> CLK,
+		clock1	=> RA_CLK,
+		address_a	=> WORDRAM1_A,
+		data_a		=> WORDRAM1_DO,
+		wren_a		=> WORDRAM1_WR,
+		q_a			=> WORDRAM1_DI,
+		address_b	=> RA_WORDRAM_A,
+		q_b			=> RA_WORDRAM1_Q
 	);
 	
 	
