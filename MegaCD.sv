@@ -743,6 +743,10 @@ wire        MCD_RST_N;
 
 wire        gg_available2;
 
+wire [15:0] ra_wordram_addr;
+wire [15:0] ra_wordram0_dout;
+wire [15:0] ra_wordram1_dout;
+
 MCD MCD
 (
 	.RST_N(~(reset|rom_download)),
@@ -805,7 +809,12 @@ MCD MCD
 	.GG_RESET(code_download && ioctl_wr && !ioctl_addr),
 	.GG_EN(status[24] | hardcore),
 	.GG_CODE({gg_code[95] & gg_code[128], gg_code[127:0]}),
-	.GG_AVAILABLE(gg_available2)
+	.GG_AVAILABLE(gg_available2),
+
+	.RA_CLK(clk_ram),
+	.RA_WORDRAM_A(ra_wordram_addr),
+	.RA_WORDRAM0_Q(ra_wordram0_dout),
+	.RA_WORDRAM1_Q(ra_wordram1_dout)
 );
 
 localparam [3:0] comp_f1 = 4;
@@ -997,6 +1006,10 @@ ra_ram_mirror_mcd ra_mirror
 .sdram_busy(ra_sdram_busy),
 
 .mcd_bank23(MCD_BANK23),
+
+.wordram_addr(ra_wordram_addr),
+.wordram0_dout(ra_wordram0_dout),
+.wordram1_dout(ra_wordram1_dout),
 
 .ddram_wr_addr(ra_ddram_wr_addr),
 .ddram_wr_din(ra_ddram_wr_din),
