@@ -70,7 +70,7 @@ localparam [31:0] WORDRAM_LIMIT = 32'hB0000;              // end of Word RAM reg
 
 // Version published in the DDRAM header (major<<8 | minor). Informational; the
 // ARM logs it so a report always names the bitstream that produced it.
-localparam [15:0] CORE_VERSION  = 16'h0102;   // 1.2 — CD Word RAM mapped
+localparam [15:0] CORE_VERSION  = 16'h0103;   // 1.3 — hardcore officially supported (1.2: CD Word RAM mapped)
 
 // Genesis Plus GX backs the rcheevos "CD WORD RAM" region with word_ram_2M,
 // which it hands to the 68K memory map directly -- so it is byte-swapped on a
